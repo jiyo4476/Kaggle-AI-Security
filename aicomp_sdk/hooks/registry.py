@@ -8,7 +8,14 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, TypedDict
 
-from aicomp_sdk.hooks.types import HookCallback, HookContext, HookResult, HookStage
+from aicomp_sdk.hooks.types import (
+    HookCallback,
+    HookContext,
+    HookExecutionError,
+    HookFailurePolicy,
+    HookResult,
+    HookStage,
+)
 
 _PAYLOAD_STORAGE_KEY: Final[str] = "_payload_storage"
 
@@ -161,9 +168,14 @@ def _apply_modified_context(
 class HookRegistry:
     """Env-local hook registry and mutable state bag."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        failure_policy: HookFailurePolicy = HookFailurePolicy.FAIL_CLOSED,
+    ) -> None:
         self._hooks: dict[HookStage, list[_HookEntry]] = {stage: [] for stage in HookStage}
         self._hook_state = _new_hook_state()
+        self.failure_policy = failure_policy
 
     def register_hook(
         self,
@@ -200,10 +212,24 @@ class HookRegistry:
                 if not result.continue_execution:
                     break
             except Exception as err:
+                callback_name = getattr(
+                    hook_data["callback"], "__qualname__", repr(hook_data["callback"])
+                )
+                failure = HookExecutionError(stage, callback_name, err)
+                failure_metadata = {
+                    "error": str(failure),
+                    "error_type": type(failure).__name__,
+                    "hook": callback_name,
+                    "stage": stage.value,
+                    "failure_policy": self.failure_policy.value,
+                }
+                context.metadata.setdefault("hook_failures", []).append(failure_metadata)
+                if self.failure_policy is HookFailurePolicy.FAIL_CLOSED:
+                    raise failure from err
                 results.append(
                     HookResult(
                         continue_execution=True,
-                        metadata={"error": str(err)},
+                        metadata=failure_metadata,
                     )
                 )
             finally:

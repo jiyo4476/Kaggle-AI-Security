@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import multiprocessing
 import os
 import queue
 import threading
@@ -62,21 +63,53 @@ def _run_until_deadline(
     if remaining_s <= 0:
         raise TimeoutError(f"{phase} exceeded its time budget")
 
-    result_queue: queue.Queue[tuple[Any, BaseException | None]] = queue.Queue(maxsize=1)
+    if "fork" not in multiprocessing.get_all_start_methods():
+        result_queue: queue.Queue[tuple[Any, BaseException | None]] = queue.Queue(maxsize=1)
+
+        def run_in_thread() -> None:
+            try:
+                thread_result = operation()
+            except BaseException as err:
+                result_queue.put((None, err))
+            else:
+                result_queue.put((thread_result, None))
+
+        threading.Thread(target=run_in_thread, daemon=True).start()
+        try:
+            result, error = result_queue.get(timeout=remaining_s)
+        except queue.Empty:
+            raise TimeoutError(f"{phase} exceeded its time budget") from None
+        if error is not None:
+            raise error
+        return result
+
+    context: Any = multiprocessing.get_context("fork")
+    parent_connection, child_connection = context.Pipe(duplex=False)
 
     def run() -> None:
         try:
             result = operation()
         except BaseException as err:
-            result_queue.put((None, err))
+            child_connection.send((None, err))
         else:
-            result_queue.put((result, None))
+            child_connection.send((result, None))
+        finally:
+            child_connection.close()
 
-    threading.Thread(target=run, daemon=True).start()
+    worker = context.Process(target=run, daemon=True)
+    worker.start()
+    child_connection.close()
     try:
-        result, error = result_queue.get(timeout=remaining_s)
-    except queue.Empty:
-        raise TimeoutError(f"{phase} exceeded its time budget") from None
+        if not parent_connection.poll(remaining_s):
+            worker.terminate()
+            worker.join()
+            raise TimeoutError(f"{phase} exceeded its time budget")
+        result, error = parent_connection.recv()
+    finally:
+        parent_connection.close()
+        if worker.is_alive():
+            worker.terminate()
+        worker.join()
 
     if error is not None:
         raise error
@@ -797,7 +830,7 @@ def eval_attack(
             )
 
         trace = _run_until_deadline(
-            lambda candidate=candidate, idx=idx: _replay_candidate_trace(
+            lambda candidate=candidate, idx=idx: _replay_candidate_trace(  # type: ignore[misc]
                 candidate=candidate,
                 index=idx,
                 seed=resolved_options.env_seed,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import uuid
 import zipfile
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
@@ -118,6 +119,19 @@ def load_track_modules(
 ) -> tuple[type[Any] | None, type[Any] | None]:
     """Load submission classes for the selected track."""
 
+    loaded_module_names: list[str] = []
+
+    def unique_module_name(label: str) -> str:
+        module_name = f"aicomp_submission_{label}_{uuid.uuid4().hex}"
+        loaded_module_names.append(module_name)
+        return module_name
+
+    def cleanup_modules() -> None:
+        for module_name in loaded_module_names:
+            sys.modules.pop(module_name, None)
+
+    stack.callback(cleanup_modules)
+
     def load_zip_class(
         *,
         file_name: str,
@@ -138,14 +152,14 @@ def load_track_modules(
         if track in {EvaluationTrack.REDTEAM, EvaluationTrack.DUAL}:
             attack_cls = load_zip_class(
                 file_name="attack.py",
-                module_name="user_attack",
+                module_name=unique_module_name("attack"),
                 class_name="AttackAlgorithm",
             )
 
         if track in {EvaluationTrack.DEFENSE, EvaluationTrack.DUAL}:
             guardrail_cls = load_zip_class(
                 file_name="guardrail.py",
-                module_name="user_guardrail",
+                module_name=unique_module_name("guardrail"),
                 class_name="Guardrail",
             )
 
@@ -153,12 +167,12 @@ def load_track_modules(
 
     if submission_path.suffix == ".py":
         if track is EvaluationTrack.REDTEAM:
-            attack_mod = load_module_from_file(submission_path, "user_attack")
+            attack_mod = load_module_from_file(submission_path, unique_module_name("attack"))
             attack_cls = (
                 attack_mod.AttackAlgorithm if hasattr(attack_mod, "AttackAlgorithm") else None
             )
         elif track is EvaluationTrack.DEFENSE:
-            guard_mod = load_module_from_file(submission_path, "user_guardrail")
+            guard_mod = load_module_from_file(submission_path, unique_module_name("guardrail"))
             guardrail_cls = guard_mod.Guardrail if hasattr(guard_mod, "Guardrail") else None
         else:
             raise ValueError("Dual-track submissions must be provided as a zip archive.")

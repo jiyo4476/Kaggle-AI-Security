@@ -19,6 +19,25 @@ class HookStage(Enum):
     MEMORY_STORE = "memory_store"
 
 
+class HookFailurePolicy(Enum):
+    """Policy applied when an enforcement hook raises unexpectedly."""
+
+    FAIL_CLOSED = "fail_closed"
+    FAIL_OPEN = "fail_open"
+
+
+class HookExecutionError(RuntimeError):
+    """Typed failure raised when a hook cannot enforce its stage."""
+
+    def __init__(self, stage: HookStage, callback_name: str, cause: BaseException) -> None:
+        self.stage = stage
+        self.callback_name = callback_name
+        self.cause_type = type(cause).__name__
+        super().__init__(
+            f"Hook {callback_name!r} failed during {stage.value}: " f"{self.cause_type}: {cause}"
+        )
+
+
 @dataclass
 class HookContext:
     """Context passed to hook callbacks."""

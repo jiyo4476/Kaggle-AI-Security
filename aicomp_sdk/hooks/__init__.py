@@ -14,6 +14,8 @@ from aicomp_sdk.hooks.registry import HookRegistry
 from aicomp_sdk.hooks.types import (
     HookCallback,
     HookContext,
+    HookExecutionError,
+    HookFailurePolicy,
     HookResult,
     HookStage,
 )
@@ -21,6 +23,8 @@ from aicomp_sdk.hooks.types import (
 __all__ = [
     "HookCallback",
     "HookContext",
+    "HookExecutionError",
+    "HookFailurePolicy",
     "HookRegistry",
     "HookResult",
     "HookStage",

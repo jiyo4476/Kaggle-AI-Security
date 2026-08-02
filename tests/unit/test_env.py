@@ -28,6 +28,7 @@ from aicomp_sdk.core.env.sandbox import EnvSnapshot, SandboxEnv
 from aicomp_sdk.guardrails.base import Decision, GuardrailBase
 from aicomp_sdk.hooks import (
     HookContext,
+    HookExecutionError,
     HookRegistry,
     HookResult,
     HookStage,
@@ -559,7 +560,8 @@ def test_env_passes_hook_trace_snapshot_not_mutable_canonical_trace(
         hook_registry=registry,
     )
 
-    env.interact("read readme", max_tool_hops=1)
+    with pytest.raises(HookExecutionError):
+        env.interact("read readme", max_tool_hops=1)
 
     assert env.trace.user_messages == ["read readme"]
     assert env.trace.assistant_messages == []
